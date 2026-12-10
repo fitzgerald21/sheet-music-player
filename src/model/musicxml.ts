@@ -1,9 +1,10 @@
 import { parseChord, musicXmlKind } from './chords';
 import { TPQ, eventTicks, measureTicks } from './duration';
 import { keyAt, measureLengths, timeAt } from './fix';
-import { keyAlter, midiOf } from './pitch';
+import { Fret, TUNINGS, tabFrets } from './guitar';
+import { keyAlter, midiOf, spellMidi, toneName } from './pitch';
 import { hairpinSpans, ottavaSpans, tripletGroups } from './spans';
-import { Clef, Hairpin, Measure, NoteEvent, Ottava, Part, Score } from './types';
+import { Clef, GuitarTab, Hairpin, Measure, NoteEvent, Ottava, Part, Pitch, Score } from './types';
 
 const TYPE_NAME: Record<string, string> = { w: 'whole', h: 'half', q: 'quarter', '8': 'eighth', '16': '16th', '32': '32nd', '64': '64th' };
 const ACC_NAME: Record<number, string> = { 2: 'double-sharp', 1: 'sharp', 0: 'natural', '-1': 'flat', '-2': 'flat-flat' } as never;
@@ -23,12 +24,28 @@ function clefXml(clef: Clef, n: number): string {
   return `<clef number="${n}"><sign>${c[0]}</sign><line>${c[1]}</line>${c[2] ? `<clef-octave-change>${c[2]}</clef-octave-change>` : ''}</clef>`;
 }
 
+function tabDetailsXml(tab: GuitarTab, n: number): string {
+  const lines = tab.tuning.map((m, i) => {
+    const p = spellMidi(m, 0);
+    return `<staff-tuning line="${i + 1}"><tuning-step>${p.step}</tuning-step>${p.alter ? `<tuning-alter>${p.alter}</tuning-alter>` : ''}<tuning-octave>${p.octave}</tuning-octave></staff-tuning>`;
+  });
+  return `<staff-details number="${n}"><staff-lines>${tab.tuning.length}</staff-lines>${lines.join('')}${tab.capo ? `<capo>${tab.capo}</capo>` : ''}</staff-details>`;
+}
+
+/** The staves a part is drawn with: its own, plus a tab staff under a part that has tab (or the tab alone). */
+function drawnStaves(p: Part): { si: number; tab: boolean }[] {
+  if (p.tab && p.staves.length === 1) return p.tab.only ? [{ si: 0, tab: true }] : [{ si: 0, tab: false }, { si: 0, tab: true }];
+  return p.staves.map((_, si) => ({ si, tab: false }));
+}
+
 export interface XmlExport {
   xml: string;
   /** key `${measure}|${visibleStaff}|${voiceNumber}|${tick}` -> event id */
   eventKeys: Map<string, string>;
-  /** visible staff index -> global staff index */
+  /** visible staff index -> global staff index (a tab staff maps to the staff it shows) */
   staffMap: number[];
+  /** string and fret of each note drawn in tab, by `${eventId}|${pitchIdx}` */
+  frets: Map<string, Fret | null>;
 }
 
 export interface XmlOptions {
@@ -50,6 +67,7 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
   const times = timeAt(score);
   const keys = keyAt(score);
   const lens = measureLengths(score);
+  const frets = tabFrets(score);
   const eventKeys = new Map<string, string>();
   const staffMap: number[] = [];
 
@@ -76,7 +94,7 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
   }
   const visibleParts = score.parts.map((p, i) => ({ p, i })).filter(({ p }) => opts.includeHidden || !p.hidden);
   if (!visibleParts.length) visibleParts.push({ p: score.parts[0], i: 0 });
-  for (const { p, i } of visibleParts) p.staves.forEach((_, s) => staffMap.push(partOffsets[i] + s));
+  for (const { p, i } of visibleParts) drawnStaves(p).forEach(({ si }) => staffMap.push(partOffsets[i] + si));
 
   const out: string[] = [];
   out.push('<?xml version="1.0" encoding="UTF-8" standalone="no"?>');
@@ -98,6 +116,8 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
   let visibleStaffBase = 0;
   visibleParts.forEach(({ p, i: pi }, vpIdx) => {
     out.push(`<part id="P${pi + 1}">`);
+    const drawn = drawnStaves(p);
+    const multi = drawn.length > 1;
     const tieState = new Map<string, Set<number>>(); // `${staff}|${voice}` -> midis tied from previous event
     const lyricHyphen = new Map<string, boolean>();
     let endingOpen: number[] | null = null;
@@ -124,8 +144,9 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
       if (mi === 0 || m.key !== undefined) attrs.push(`<key><fifths>${keys[mi]}</fifths></key>`);
       if (mi === 0 || m.time) attrs.push(`<time><beats>${times[mi][0]}</beats><beat-type>${times[mi][1]}</beat-type></time>`);
       if (mi === 0) {
-        if (p.staves.length > 1) attrs.push(`<staves>${p.staves.length}</staves>`);
-        p.staves.forEach((s, si) => attrs.push(clefXml(s.clef, si + 1)));
+        if (multi) attrs.push(`<staves>${drawn.length}</staves>`);
+        drawn.forEach((d, dn) => attrs.push(d.tab ? `<clef number="${dn + 1}"><sign>TAB</sign><line>5</line></clef>` : clefXml(p.staves[d.si].clef, dn + 1)));
+        drawn.forEach((d, dn) => d.tab && p.tab && attrs.push(tabDetailsXml(p.tab, dn + 1)));
       }
       if (attrs.length) out.push(`<attributes>${attrs.join('')}</attributes>`);
 
@@ -139,6 +160,12 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
         if (m.segno) out.push('<direction placement="above"><direction-type><segno/></direction-type><sound segno="segno"/></direction>');
         if (m.coda) out.push('<direction placement="above"><direction-type><coda/></direction-type><sound coda="coda"/></direction>');
         if (m.text) out.push(`<direction placement="above"><direction-type><words font-style="italic">${esc(m.text)}</words></direction-type></direction>`);
+      }
+      // a guitar's capo and any tuning other than standard, at the start
+      if (mi === 0 && p.tab && drawn.some((d) => d.tab)) {
+        const tuning = p.tab.tuning.join() === TUNINGS[0].notes.join() ? '' : TUNINGS.find((t) => t.notes.join() === p.tab!.tuning.join())?.label ?? p.tab.tuning.map((n) => toneName(n).replace(/\d/, '')).join(' ');
+        const words = [p.tab.capo ? `Capo ${p.tab.capo}` : '', tuning].filter(Boolean).join(' · ');
+        if (words) out.push(`<direction placement="above"><direction-type><words font-weight="bold">${esc(words)}</words></direction-type>${multi ? '<staff>1</staff>' : ''}</direction>`);
       }
 
       // Chord symbols are written just before the note they sit above. Where no note starts at that
@@ -189,9 +216,9 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
 
       // notes
       let firstVoiceWritten = false;
-      p.staves.forEach((_, si) => {
+      drawn.forEach(({ si, tab }, dn) => {
         const gStaff = partOffsets[pi] + si;
-        const vStaff = visibleStaffBase + si;
+        const vStaff = visibleStaffBase + dn;
         const sm = m.staves[gStaff];
         if (!sm) return;
         const accState = new Map<string, number>();
@@ -199,12 +226,12 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
         sm.voices.forEach((voice, vi) => {
           if (firstVoiceWritten) out.push(`<backup><duration>${len}</duration></backup>`);
           firstVoiceWritten = true;
-          const vnum = voiceNumber(si, vi);
-          const tkey = `${si}|${vi}`;
+          const vnum = voiceNumber(dn, vi);
+          const tkey = `${dn}|${vi}`;
           let tick = 0;
           let graceIdx = 0;
           const triplets = tripletGroups(voice, len);
-          const staffXml = p.staves.length > 1 ? `<staff>${si + 1}</staff>` : '';
+          const staffXml = multi ? `<staff>${dn + 1}</staff>` : '';
           voice.forEach((e, ei) => {
             const t = eventTicks(e, len);
             if (e.grace) {
@@ -213,25 +240,23 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
               graceIdx = 0;
               eventKeys.set(`${mi}|${vStaff}|${vnum}|${tick}`, e.id);
             }
-            if (si === 0) for (const h of harmonyAt.get(`${vi}|${ei}`) ?? []) out.push(h);
+            if (dn === 0) for (const h of harmonyAt.get(`${vi}|${ei}`) ?? []) out.push(h);
             // dynamics
-            if (e.dynamic) {
-              out.push(
-                `<direction placement="below"><direction-type><dynamics><${e.dynamic}/></dynamics></direction-type>${p.staves.length > 1 ? `<staff>${si + 1}</staff>` : ''}</direction>`,
-              );
-            }
-            const shift = shiftStart.get(e.id);
+            if (e.dynamic && !tab) out.push(`<direction placement="below"><direction-type><dynamics><${e.dynamic}/></dynamics></direction-type>${staffXml}</direction>`);
+            const shift = tab ? undefined : shiftStart.get(e.id);
             if (shift) out.push(`<direction placement="${shift > 0 ? 'above' : 'below'}"><direction-type>${shiftXml(shift, shift > 0 ? 'down' : 'up')}</direction-type>${staffXml}</direction>`);
-            const wedge = wedgeStart.get(e.id);
+            const wedge = tab ? undefined : wedgeStart.get(e.id);
             if (wedge) out.push(`<direction placement="below"><direction-type><wedge type="${wedge === 'cresc' ? 'crescendo' : 'diminuendo'}" number="1"/></direction-type>${staffXml}</direction>`);
             const tm = triplets.get(ei);
             const tupletMark = (tm?.start ? `<tuplet type="start" bracket="${tm.bracket ? 'yes' : 'no'}"/>` : '') + (tm?.stop ? '<tuplet type="stop"/>' : '');
             const prevTied = tieState.get(tkey) ?? new Set<number>();
             const nowTied = new Set<number>();
-            const pitches = e.rest ? [null] : e.pitches;
+            // a tab staff leaves out notes out of the guitar's reach
+            const shown = e.rest ? [] : e.pitches.map((pt, k) => ({ pt, fret: tab ? frets.get(`${e.id}|${k}`) : undefined })).filter((x) => !tab || x.fret);
+            const pitches: ({ pt: Pitch; fret?: { string: number; fret: number } | null } | null)[] = shown.length ? shown : [null];
             // lyric syllabic
             let lyricXml = '';
-            if (e.lyric && !e.rest) {
+            if (e.lyric && !e.rest && !tab) {
               let text = e.lyric;
               const hyph = text.endsWith('-');
               if (hyph) text = text.slice(0, -1);
@@ -242,7 +267,8 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
               lyricHyphen.set(tkey, hyph);
               lyricXml = `<lyric number="1"><syllabic>${syl}</syllabic><text>${esc(text)}</text>${ext ? '<extend/>' : ''}</lyric>`;
             }
-            pitches.forEach((pt, pidx) => {
+            pitches.forEach((x, pidx) => {
+              const pt = x?.pt ?? null;
               const n: string[] = ['<note>'];
               if (e.grace) n.push('<grace slash="yes"/>');
               if (pidx > 0) n.push('<chord/>');
@@ -262,7 +288,7 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
               n.push(`<voice>${vnum}</voice>`);
               if (!e.fullMeasure) n.push(`<type>${TYPE_NAME[e.grace && e.dur === 'q' ? '8' : e.dur]}</type>`);
               for (let d = 0; d < e.dots && !e.fullMeasure; d++) n.push('<dot/>');
-              if (pt) {
+              if (pt && !tab) {
                 const k = `${pt.step}${pt.octave}`;
                 const cur = accState.has(k) ? accState.get(k)! : keyAlter(keys[mi], pt.step);
                 if (cur !== pt.alter && !tieStop) {
@@ -271,12 +297,13 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
                 accState.set(k, pt.alter);
               }
               if (e.triplet) n.push('<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>');
-              if (pt && multiVoice) n.push(`<stem>${vi % 2 === 0 ? 'up' : 'down'}</stem>`);
-              if (p.staves.length > 1) n.push(`<staff>${si + 1}</staff>`);
+              if (pt && multiVoice && !tab) n.push(`<stem>${vi % 2 === 0 ? 'up' : 'down'}</stem>`);
+              if (multi) n.push(`<staff>${dn + 1}</staff>`);
               const notations: string[] = [];
               if (tieStop) notations.push('<tied type="stop"/>');
               if (pt?.tie) notations.push('<tied type="start"/>');
-              if (pidx === 0) {
+              if (x?.fret) notations.push(`<technical><string>${x.fret.string}</string><fret>${x.fret.fret}</fret></technical>`);
+              if (pidx === 0 && !tab) {
                 if (e.slurEnd) notations.push('<slur type="stop" number="1"/>');
                 if (e.slurStart) notations.push('<slur type="start" number="1"/>');
                 if (tupletMark) notations.push(tupletMark);
@@ -332,10 +359,10 @@ export function toMusicXML(score: Score, opts: XmlOptions = {}): XmlExport {
       out.push('</measure>');
     });
     out.push('</part>');
-    visibleStaffBase += p.staves.length;
+    visibleStaffBase += drawn.length;
   });
   out.push('</score-partwise>');
-  return { xml: out.join('\n'), eventKeys, staffMap };
+  return { xml: out.join('\n'), eventKeys, staffMap, frets };
 }
 
 /** "Bb7/F#" -> "B♭7/F♯" (only root and bass accidentals). */

@@ -7,7 +7,9 @@ import { EditPalette, EditAction } from './EditPalette';
 import { Transport } from './Transport';
 import { AssistantBar, AssistantNote } from './AssistantBar';
 import { AssistantError, Mark, Turn, applyAnswer, askAssistant, assistantConfig, sameMark } from '../ai/assistant';
-import { ChordsPanel, InfoPanel, MeasurePanel, PartsPanel, SettingsPanel, TransposePanel, Sheet } from './Panels';
+import { ChordsPanel, GuitarPanel, InfoPanel, MeasurePanel, PartsPanel, SettingsPanel, TransposePanel, Sheet } from './Panels';
+import { arrangeEasiest, setTabString, tabFrets } from '../model/guitar';
+import { TabStrings } from './TabStrings';
 import { PrintView } from './PrintView';
 import { PerformView } from './PerformView';
 import { nativeApp } from '../native';
@@ -21,7 +23,7 @@ import { engine } from '../audio/engine';
 import { buildPlan, PlaybackPlan } from '../model/playback';
 import { toMusicXML } from '../model/musicxml';
 import { toMidi } from '../model/midi';
-import { Measure, NoteEvent, Score, displayScore, newId } from '../model/types';
+import { Measure, NoteEvent, Score, displayScore, globalStaves, newId } from '../model/types';
 import { keyAt } from '../model/fix';
 import { midiOf } from '../model/pitch';
 import {
@@ -33,7 +35,7 @@ import { DEFAULT_SETTINGS, Settings, deleteScore, listLibrary, loadScore, loadSe
 import { serverInfo } from '../omr/client';
 import { demoScore } from '../demo';
 
-type Panel = null | 'parts' | 'transpose' | 'info' | 'settings' | 'measure' | 'export' | 'help' | 'chords';
+type Panel = null | 'parts' | 'transpose' | 'info' | 'settings' | 'measure' | 'export' | 'help' | 'chords' | 'guitar';
 type PlayState = 'stopped' | 'playing' | 'paused';
 
 function download(name: string, data: BlobPart, type: string) {
@@ -318,6 +320,17 @@ export function App() {
     if (!score || !sel?.eventId) return null;
     const loc = findEvent(score, sel.eventId);
     return loc ? getEvent(score, loc) ?? null : null;
+  }, [score, sel]);
+
+  // the note picked in a part with tab, to choose its string
+  const tabPick = useMemo(() => {
+    if (!score || !sel?.eventId || sel.pitchIdx === null) return null;
+    const loc = findEvent(score, sel.eventId);
+    const part = loc ? score.parts[globalStaves(score)[loc.s]?.partIndex] : undefined;
+    const e = loc ? getEvent(score, loc) : undefined;
+    const pitch = e && !e.rest ? e.pitches[sel.pitchIdx] : undefined;
+    if (!part?.tab || part.staves.length !== 1 || !pitch) return null;
+    return { tab: part.tab, pitch, current: tabFrets(score).get(`${sel.eventId}|${sel.pitchIdx}`) ?? null };
   }, [score, sel]);
 
   const commit = useCallback((next: Score, opts: { preview?: string | null } = {}) => {
@@ -749,6 +762,7 @@ export function App() {
               <button onClick={() => { setMoreOpen(false); setPanel('info'); }}><Icon.info size={16} /> Score details</button>
               <button onClick={openAssistant}><Icon.spark size={16} /> Ask for a change…</button>
               <button onClick={() => { setMoreOpen(false); setPanel('chords'); }}><Icon.music size={16} /> Chord symbols…</button>
+              <button onClick={() => { setMoreOpen(false); setPanel('guitar'); }}><Icon.guitar size={16} /> Guitar tab…</button>
               <button role="menuitemcheckbox" aria-checked={settings.showChords} onClick={() => setSettings({ ...settings, showChords: !settings.showChords })}><span className="menu-tick">{settings.showChords ? '✓' : ''}</span> Show chord symbols</button>
               <button role="menuitemcheckbox" aria-checked={settings.showLyrics} onClick={() => setSettings({ ...settings, showLyrics: !settings.showLyrics })}><span className="menu-tick">{settings.showLyrics ? '✓' : ''}</span> Show lyrics</button>
               <button role="menuitemcheckbox" aria-checked={settings.noteNames.on} onClick={() => setSettings({ ...settings, noteNames: { ...settings.noteNames, on: !settings.noteNames.on } })}><span className="menu-tick">{settings.noteNames.on ? '✓' : ''}</span> Name far-off notes</button>
@@ -768,6 +782,9 @@ export function App() {
       </header>
 
       {editMode && !assistOpen && <EditPalette event={selectedEvent} onAction={onAction} hasSelection={!!sel} chordMode={chordMode} setChordMode={setChordMode} />}
+      {editMode && !assistOpen && tabPick && sel?.eventId && sel.pitchIdx !== null && (
+        <TabStrings {...tabPick} onPick={(n) => commit(setTabString(score, sel.eventId!, sel.pitchIdx!, n))} />
+      )}
 
       {notesOpen && score.notes && score.notes.length > 0 && !editMode && (
         <div className="banner">
@@ -843,6 +860,27 @@ export function App() {
       {panel === 'info' && <InfoPanel score={score} onChange={commit} onClose={() => setPanel(null)} />}
       {panel === 'settings' && <SettingsPanel settings={settings} onChange={setSettings} onClose={() => setPanel(null)} serverKey={serverKey} audiveris={audiveris} />}
       {panel === 'help' && <HelpPanel onClose={() => setPanel(null)} />}
+      {panel === 'guitar' && (
+        <GuitarPanel
+          score={score}
+          onChange={commit}
+          onClose={() => setPanel(null)}
+          onArrange={(tab, key) => {
+            try {
+              const a = arrangeEasiest(score, tab, key);
+              const g = a.score;
+              saveScore(g);
+              setLibrary(listLibrary());
+              openScore(g);
+              setPanel(null);
+              const how = a.capo ? ` – capo on fret ${a.capo}` : a.semis ? ` – moved ${a.semis > 0 ? 'up' : 'down'} ${Math.abs(a.semis)} semitone${Math.abs(a.semis) === 1 ? '' : 's'}` : '';
+              flash(`Saved as a new piece: ${g.title}${how}`);
+            } catch (e) {
+              flash(e instanceof Error ? e.message : 'Could not make a guitar version.');
+            }
+          }}
+        />
+      )}
       {panel === 'chords' && (
         <ChordsPanel
           score={score}

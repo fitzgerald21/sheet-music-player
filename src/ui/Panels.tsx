@@ -1,7 +1,8 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons';
 import { INSTRUMENTS } from '../audio/engine';
-import { Clef, InstrumentId, Measure, Navigation, Score, STEPS, cloneScore } from '../model/types';
+import { Clef, GuitarTab, InstrumentId, Measure, Navigation, Score, STEPS, cloneScore } from '../model/types';
+import { KeyChoice, STANDARD_TAB, TUNINGS } from '../model/guitar';
 import { INTERVAL_NAMES, octaveShift, transposeScore } from '../model/transpose';
 import { keyName, transposeKey, keyTonicPitchClass } from '../model/pitch';
 import { Settings, Engine } from '../storage';
@@ -85,6 +86,86 @@ export function PartsPanel({ score, onChange, onClose }: { score: Score; onChang
           </div>
         </div>
       ))}
+    </Sheet>
+  );
+}
+
+// ---------------- Guitar tab ----------------
+function TuningFields({ tab, onChange, id, children }: { tab: GuitarTab; onChange: (t: GuitarTab) => void; id: string; children?: ReactNode }) {
+  const tuning = TUNINGS.find((t) => t.notes.join() === tab.tuning.join())?.id ?? 'standard';
+  return (
+    <div className="field-grid">
+      <div className="field">
+        <label htmlFor={`${id}-tuning`}>Tuning</label>
+        <select id={`${id}-tuning`} value={tuning} onChange={(e) => onChange({ ...tab, tuning: TUNINGS.find((t) => t.id === e.target.value)!.notes })}>
+          {TUNINGS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+        </select>
+      </div>
+      {children ?? (
+        <div className="field">
+          <label htmlFor={`${id}-capo`}>Capo</label>
+          <select id={`${id}-capo`} value={tab.capo} onChange={(e) => onChange({ ...tab, capo: +e.target.value })}>
+            <option value={0}>No capo</option>
+            {[1, 2, 3, 4, 5, 6, 7].map((n) => <option key={n} value={n}>Fret {n}</option>)}
+          </select>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function GuitarPanel({ score, onChange, onArrange, onClose }: { score: Score; onChange: (s: Score) => void; onArrange: (tab: GuitarTab, key: KeyChoice) => void; onClose: () => void }) {
+  const [tab, setTab] = useState<GuitarTab>(STANDARD_TAB);
+  const [key, setKey] = useState<KeyChoice>('capo');
+  const update = (i: number, t: GuitarTab | undefined) => {
+    const s = cloneScore(score);
+    s.parts[i].tab = t;
+    onChange(s);
+  };
+  const single = score.parts.map((p, i) => ({ p, i })).filter(({ p }) => p.staves.length === 1);
+  return (
+    <Sheet title="Guitar tab" onClose={onClose}>
+      <h3 className="sub-h">Fingerstyle guitar version</h3>
+      <p className="hint">
+        Keeps the tune on top and puts a bass line under it for your thumb – from the lowest part, or from the chord symbols when the piece is just a tune – moved to where a guitar can play them, with tab underneath. Notes that one hand can’t play together are left out. It’s saved as a new piece; this one stays as it is.
+      </p>
+      <TuningFields tab={tab} onChange={setTab} id="arr">
+        <div className="field">
+          <label htmlFor="arr-key">Key</label>
+          <select id="arr-key" value={key} onChange={(e) => setKey(e.target.value as KeyChoice)}>
+            <option value="capo">Easiest, with a capo</option>
+            <option value="key">Easiest, no capo</option>
+            <option value="keep">As written</option>
+          </select>
+        </div>
+      </TuningFields>
+      <p className="hint">
+        {key === 'capo'
+          ? 'Tries every capo position and keeps the easiest to play. It still sounds as written; the new piece says where the capo goes.'
+          : key === 'key'
+            ? 'Tries every key and keeps the easiest to play without a capo, so it may sound higher or lower than written.'
+            : 'Keeps the key as written. Some keys (like E♭ or A♭) are awkward on the guitar and lose more notes.'}
+      </p>
+      <div className="row-end">
+        <button className="btn primary" onClick={() => onArrange(tab, key)}>Make guitar version</button>
+      </div>
+      {single.length > 0 && (
+        <>
+          <h3 className="sub-h">Tab for the notes as they are</h3>
+          <p className="hint">For music already written for guitar: adds tab under a part without changing any notes. Notes too low for the guitar are left out of the tab.</p>
+          {single.map(({ p, i }) => (
+            <div className="part-card" key={p.id}>
+              <label className="check"><input type="checkbox" checked={!!p.tab} onChange={(e) => update(i, e.target.checked ? { ...STANDARD_TAB } : undefined)} /> Tab under {p.name}</label>
+              {p.tab && (
+                <>
+                  <TuningFields tab={p.tab} onChange={(t) => update(i, t)} id={`p${i}`} />
+                  <label className="check"><input type="checkbox" checked={!p.tab.only} onChange={(e) => update(i, { ...p.tab!, only: !e.target.checked })} /> Show the notes above the tab (tab alone shows no rhythm)</label>
+                </>
+              )}
+            </div>
+          ))}
+        </>
+      )}
     </Sheet>
   );
 }

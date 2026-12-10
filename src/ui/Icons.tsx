@@ -35,6 +35,7 @@ export const Icon = {
   rotate: ({ size, ...p }: P) => (<svg {...base(size)} {...p}><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg>),
   more: ({ size, ...p }: P) => (<svg {...base(size)} {...p}><circle cx="5" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="19" cy="12" r="1.2" fill="currentColor" /></svg>),
   music: ({ size, ...p }: P) => (<svg {...base(size)} {...p}><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>),
+  guitar: ({ size, ...p }: P) => (<svg {...base(size)} {...p}><path d="M13.5 10.5L20 4M18 2l4 4" /><path d="M11.5 8.5a3 3 0 0 0-4.2 0L6 9.8a3.5 3.5 0 0 0-3 5.6l5.6 5.6a3.5 3.5 0 0 0 5.6-3l1.3-1.3a3 3 0 0 0 0-4.2z" /><circle cx="10" cy="14" r="1.5" /></svg>),
   keyboard: ({ size, ...p }: P) => (<svg {...base(size)} {...p}><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" /></svg>),
 };
 

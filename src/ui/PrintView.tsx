@@ -62,6 +62,7 @@ export function PrintView({ score, noteNames, onBack }: Props) {
       newPageFromXML: false,
     });
     osmd.EngravingRules.RenderMultipleRestMeasures = true;
+    osmd.EngravingRules.TabTimeSignatureRendered = true;
     let cancelled = false;
     const t = setTimeout(async () => {
       try {

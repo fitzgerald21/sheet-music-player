@@ -144,6 +144,15 @@ button:disabled { cursor: default; opacity: 0.38; }
   fill: #1c3d8c; stroke: var(--paper); paint-order: stroke; stroke-linejoin: round;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-weight: 650; dominant-baseline: central;
 }
+/* a fret number sits on a box the colour of the paper that hides the line under it; colour the number, not the box */
+.smp-note.vf-tabnote rect { fill: var(--paper) !important; stroke: none !important; }
+.smp-note.vf-tabnote.playing text { fill: var(--play); }
+.smp-note.vf-tabnote.selected text { fill: #2f56d6; }
+.smp-note.vf-tabnote.marked text { fill: #c2410c; }
+.smp-note.vf-tabnote.selected text.smp-fret-selected { fill: #e03a8c; }
+.smp-note.vf-tabnote.target text { fill: #1f9d55; }
+.paper-cream .smp-note.vf-tabnote rect { fill: #f8f1e1 !important; }
+.paper-dark .smp-note.vf-tabnote rect { fill: #fff !important; }
 .smp-note.playing .smp-name { fill: var(--play); }
 .smp-note.target .smp-name { fill: #1f9d55; }
 .paper-cream .smp-name { stroke: #f8f1e1; }
@@ -180,6 +189,12 @@ button:disabled { cursor: default; opacity: 0.38; }
 .sel-bar { background: var(--accent-soft); }
 
 /* ---------- palette ---------- */
+.tab-bar { background: var(--surface); border-bottom: 1px solid var(--line); padding: 6px 12px; display: flex; gap: 6px; align-items: center; overflow-x: auto; scrollbar-width: none; }
+.tab-bar::-webkit-scrollbar { display: none; }
+.tab-bar-label { font-size: 13px; color: var(--ink-2); flex: none; margin-right: 2px; }
+.tab-bar .chip { flex: none; padding: 0 8px; display: inline-flex; flex-direction: column; justify-content: center; line-height: 1.05; height: 38px; }
+.tab-bar .chip small { font-weight: 500; font-size: 10.5px; opacity: 0.8; }
+
 .palette { background: var(--surface); border-bottom: 1px solid var(--line); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
 .palette-hint { font-size: 12.5px; color: var(--ink-2); padding: 0 4px; }
 .palette-row { display: flex; gap: 10px; align-items: center; }
@@ -243,7 +258,8 @@ input[type='range'] { accent-color: var(--accent); }
   min-height: 40px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--paper); color: var(--ink);
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .field input, :root:not([data-theme='light']) .field select, :root:not([data-theme='light']) .field-row select, :root:not([data-theme='light']) .part-row select, :root:not([data-theme='light']) .part-name { background: var(--surface-2); } }
-.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.field-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; }
+.field-grid select { width: 100%; min-width: 0; }
 .field-row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
 .field-row select { flex: 1; }
 .input-with-btn { display: flex; gap: 6px; }

@@ -11,6 +11,8 @@ export interface Pitch {
   octave: number;
   /** Tied to the same pitch in the next event of this voice. */
   tie?: boolean;
+  /** Guitar string picked by hand for the tab (1 = highest string). */
+  tabString?: number;
 }
 
 export type DurType = 'w' | 'h' | 'q' | '8' | '16' | '32' | '64';
@@ -127,6 +129,17 @@ export interface Part {
   solo?: boolean;
   /** Hidden parts are not drawn (still played unless muted). */
   hidden?: boolean;
+  /** Guitar tab drawn under the part (single-staff parts only). */
+  tab?: GuitarTab;
+}
+
+export interface GuitarTab {
+  /** sounding pitch (MIDI) of each open string, lowest string first */
+  tuning: number[];
+  /** fret the capo sits on, 0 = none; tab frets are counted from the capo */
+  capo: number;
+  /** draw only the tab, not the notes above it */
+  only?: boolean;
 }
 
 export interface Score {

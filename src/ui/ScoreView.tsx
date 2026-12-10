@@ -60,6 +60,7 @@ export const ScoreView = forwardRef<ScoreViewHandle, Props>(function ScoreView({
   const hostRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
   const elemsRef = useRef(new Map<string, SVGGElement[]>());
+  const fretsRef = useRef(new Map<string, { string: number; fret: number } | null>());
   const measureBoxes = useRef<MeasureBox[]>([]);
   const playingRef = useRef(new Set<string>());
   const targetsRef = useRef(new Set<string>());
@@ -90,6 +91,8 @@ export const ScoreView = forwardRef<ScoreViewHandle, Props>(function ScoreView({
       followCursor: false,
     });
     osmd.EngravingRules.RenderMultipleRestMeasures = false;
+    // tab shown alone has no rhythm of its own, so at least give it the time signature
+    osmd.EngravingRules.TabTimeSignatureRendered = true;
     osmd.EngravingRules.PageTopMargin = 4;
     osmd.EngravingRules.PageLeftMargin = 3;
     osmd.EngravingRules.PageRightMargin = 3;
@@ -105,7 +108,8 @@ export const ScoreView = forwardRef<ScoreViewHandle, Props>(function ScoreView({
     const osmd = osmdRef.current;
     if (!osmd) return;
     const seq = ++renderSeq.current;
-    const { xml, eventKeys } = toMusicXML(score, { chordText: true });
+    const { xml, eventKeys, frets } = toMusicXML(score, { chordText: true });
+    fretsRef.current = frets;
     let cancelled = false;
     const run = async () => {
       try {
@@ -198,6 +202,7 @@ export const ScoreView = forwardRef<ScoreViewHandle, Props>(function ScoreView({
     if (!host) return;
     host.querySelectorAll('.smp-note.selected').forEach((g) => g.classList.remove('selected'));
     host.querySelectorAll('.smp-notehead-selected').forEach((g) => g.classList.remove('smp-notehead-selected'));
+    host.querySelectorAll('.smp-fret-selected').forEach((g) => g.classList.remove('smp-fret-selected'));
     const box = selBoxRef.current!;
     if (!selection) {
       box.style.display = 'none';
@@ -209,6 +214,8 @@ export const ScoreView = forwardRef<ScoreViewHandle, Props>(function ScoreView({
       if (selection.pitchIdx !== null && gs[0]) {
         const heads = noteheads(gs[0]);
         heads[selection.pitchIdx]?.classList.add('smp-notehead-selected');
+        const rank = tabPitches(selection.eventId).indexOf(selection.pitchIdx);
+        for (const g of gs) if (g.classList.contains('vf-tabnote')) fretTexts(g)[rank]?.classList.add('smp-fret-selected');
       }
     }
     // measure range box
@@ -335,7 +342,11 @@ export const ScoreView = forwardRef<ScoreViewHandle, Props>(function ScoreView({
       const id = target.dataset.eid;
       const heads = noteheads(target);
       let pIdx: number | null = null;
-      if (heads.length > 1) {
+      if (target.classList.contains('vf-tabnote')) {
+        // the n-th fret number from the top is the note on the n-th highest string used
+        const ys = fretTexts(target).map((t) => { const r = t.getBoundingClientRect(); return Math.abs(r.top + r.height / 2 - ev.clientY); });
+        if (ys.length) pIdx = tabPitches(id)[ys.indexOf(Math.min(...ys))] ?? null;
+      } else if (heads.length > 1) {
         let best = Infinity;
         heads.forEach((h, i) => {
           const r = h.getBoundingClientRect();
@@ -352,6 +363,16 @@ export const ScoreView = forwardRef<ScoreViewHandle, Props>(function ScoreView({
     }
     if (m !== null) onSelect({ eventId: null, pitchIdx: null, m0: m, m1: m }, additive);
     else onSelect(null, false);
+  }
+
+  /** Pitch indices of an event's notes in tab, highest string first. */
+  function tabPitches(id: string): number[] {
+    const out: { k: number; s: number }[] = [];
+    for (let k = 0; fretsRef.current.has(`${id}|${k}`); k++) {
+      const f = fretsRef.current.get(`${id}|${k}`);
+      if (f) out.push({ k, s: f.string });
+    }
+    return out.sort((a, b) => a.s - b.s).map((x) => x.k);
   }
 
   function nearestNote(cx: number, cy: number, maxDist: number): SVGGElement | null {
@@ -399,4 +420,9 @@ function fitTitle(osmd: OpenSheetMusicDisplay, title: string, widthPx: number, z
   const availUnits = (widthPx / (UNIT * zoom)) * 0.92;
   const est = Math.max(1, title.length) * 0.5; // average glyph width ≈ 0.5 × font height
   rules.SheetTitleHeight = Math.max(1.6, Math.min(defaultTitleHeight, availUnits / est));
+}
+
+/** The fret numbers of a tab note, top first. */
+function fretTexts(g: SVGGElement): SVGTextElement[] {
+  return [...g.querySelectorAll('text')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
 }
